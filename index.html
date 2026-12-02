@@ -103,6 +103,9 @@ label{display:block;font-size:14px;font-weight:600;margin:0 0 4px}
 #toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateY(120px);background:var(--navy);color:#fff;padding:12px 18px;border-radius:10px;z-index:200;max-width:90vw;transition:transform .25s;font-size:15px}
 #toast.show{transform:translateX(-50%) translateY(0)}
 #toast.bad{background:var(--red)}#toast.good{background:var(--green)}
+.ls-note{background:var(--note);border:1px solid var(--brass);border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:14px}
+#tab-lease textarea{min-height:110px;font-size:14px}
+#tab-lease .panel select,#tab-lease .panel input,#tab-lease .panel textarea{width:100%}
 .send-box{background:var(--navy);color:#fff;border-radius:12px;padding:16px;margin-bottom:14px}
 .send-box label{color:#D6DEEA}
 .send-box h2{color:#fff}
@@ -248,7 +251,7 @@ let currentTab = "dashboard";
 let pending = [];
 
 const TABS = [
-  { id: "dashboard", label: "Home" }, { id: "applications", label: "Applications" }, { id: "send", label: "Send application" },
+  { id: "dashboard", label: "Home" }, { id: "applications", label: "Applications" }, { id: "send", label: "Send application" }, { id: "lease", label: "New lease" },
   { id: "rentals", label: "Rentals" }, { id: "sales", label: "Sales" }, { id: "complaints", label: "Maintenance" },
   { id: "checkins", label: "Check-in/out" }, { id: "contacts", label: "Contacts" }
 ];
@@ -345,6 +348,7 @@ function buildShell() {
   $("#main").innerHTML = TABS.map(t => '<section id="tab-' + t.id + '" hidden></section>').join("");
   Object.keys(LIST).forEach(buildListTab);
   buildSend();
+  buildLease();
 }
 function show(tab) {
   currentTab = tab;
@@ -502,7 +506,7 @@ function viewApp(id) {
     '<div class="row">' + (a.cell ? '<a class="btn sm green" href="tel:' + esc(a.cell.replace(/[^\d+]/g, "")) + '">Call</a><a class="btn sm gold" href="https://wa.me/' + esc(num) + '" target="_blank" rel="noopener">WhatsApp</a>' : "") + (a.email ? '<a class="btn sm ghost" href="mailto:' + esc(a.email) + '">Email</a>' : "") + '<button class="btn sm ghost" data-act="copyapp" data-id="' + esc(a.id) + '">Copy details</button></div>' +
     '<div style="margin-top:12px"><label for="apst">Status</label><select id="apst">' + LIST.applications.sopts.map(o => "<option" + (o === a.status ? " selected" : "") + ">" + esc(o) + "</option>").join("") + "</select></div>" +
     secs.map(s => '<div class="kv-h">' + esc(s.title) + '</div><table class="kv">' + (s.items || []).map(it => "<tr><td>" + esc(it[0]) + "</td><td>" + esc(it[1]) + "</td></tr>").join("") + "</table>").join("") +
-    '<div class="row"><button class="btn" data-act="saveappstatus" data-id="' + esc(a.id) + '">Save status</button><button class="btn red" data-act="del" data-t="applications" data-id="' + esc(a.id) + '">Delete</button><button class="btn ghost" data-act="close">Close</button></div>');
+    '<div class="row"><button class="btn gold" data-act="mklease" data-id="' + esc(a.id) + '">Make lease</button><button class="btn" data-act="saveappstatus" data-id="' + esc(a.id) + '">Save status</button><button class="btn red" data-act="del" data-t="applications" data-id="' + esc(a.id) + '">Delete</button><button class="btn ghost" data-act="close">Close</button></div>');
 }
 function appText(a) {
   const secs = a.data && Array.isArray(a.data.sections) ? a.data.sections : [];
@@ -539,6 +543,109 @@ async function sendApp(channel) {
   catch (e) { toast("Opened, but the log was not saved: " + e.message, "bad"); }
 }
 
+
+/* ---------- new lease (Word) ---------- */
+const LEASE_DEFAULTS = {"agent": "_______________________________________", "mdf": "Yes  /  No", "landlord": "_______________________________________", "t1name": "_______________________________________", "t1id": "_______________________________________", "t1vat": "_______________________________________", "t2name": "_______________________________________", "t2id": "_______________________________________", "t3name": "_______________________________________", "t3id": "_______________________________________", "unit": "_______________________________________", "complex": "_______________________________________", "street": "_______________________________________", "suburb": "_______________________________________", "province": "_______________________________________", "parking": "Yes  /  No", "parkingNo": "_______________", "store": "Yes  /  No", "storeNo": "_______________", "pets": "Yes  /  No", "petsNo": "_______________", "rent": "_______________", "deposit": "_______________", "parkingFee": "_______________", "storeFee": "_______________", "adminFee": "_______________", "creditFee": "_______________", "inFee": "_______________", "outFee": "_______________", "reference": "_______________________________________", "start": "_______________________________________", "end": "_______________________________________", "keyReturn": "_______________________________________", "maxOcc": "_______________________________________", "occupants": "_______________________________________", "altAddr": "_______________________________________", "vehicles": "_______________________________________", "commission": "_____", "special": "_______________________________________", "sigLandlord": "_____________________________", "landlordId": "___________________________", "agencySigner": "_____________________________", "agencyCap": "_____________________________", "sigT1name": "_____________________________", "sigT1id": "___________________________", "sigT2name": "_____________________________", "t2cap": "_____________________________", "sigT3name": "_________________________", "signedAt": "_____________________________"};
+const LEASE_ALIAS = { sigLandlord: "landlord", sigT1name: "t1name", sigT1id: "t1id", sigT2name: "t2name", sigT3name: "t3name" };
+const LS_SECTIONS = [
+  ["1.1 Agency and 1.2 Landlord", [["agent", "Responsible agent"], ["mdf", "Mandatory Disclosure Form attached", ["Yes", "No"]], ["landlord", "Landlord full name"], ["landlordId", "Landlord ID / reg. no. (signature page)"]]],
+  ["1.3 Tenants", [["t1name", "Tenant 1 full name"], ["t1id", "Tenant 1 ID / reg. no."], ["t1vat", "Tenant 1 VAT no. (companies only)"], ["t2name", "Tenant 2 full name"], ["t2id", "Tenant 2 ID / reg. no."], ["t3name", "Tenant 3 full name"], ["t3id", "Tenant 3 ID / reg. no."]]],
+  ["1.4 Premises", [["unit", "Unit / door number"], ["complex", "Complex / building name"], ["street", "Street number / name"], ["suburb", "Suburb / city"], ["province", "Province / postal code"],
+    ["parking", "Parking bay(s)", ["No", "Yes"]], ["parkingNo", "Bay number(s)"], ["store", "Storeroom(s)", ["No", "Yes"]], ["storeNo", "Storeroom number(s)"], ["pets", "Pets allowed", ["No", "Yes"]], ["petsNo", "Number and details of pets"]]],
+  ["1.5 Tenant costs (R, numbers only)", [["rent", "Monthly rental"], ["deposit", "Deposit"], ["parkingFee", "Parking fees"], ["storeFee", "Storeroom fees"], ["adminFee", "Lease admin fee"], ["creditFee", "Credit check fee"], ["inFee", "Incoming inspection fee"], ["outFee", "Outgoing inspection fee"]]],
+  ["1.6 Reference and 1.7 Lease period", [["reference", "Payment reference"], ["startD", "Start date", "date"], ["endD", "End date (filled for 12 months)", "date"], ["keyReturn", "Key return date and time"], ["maxOcc", "Maximum occupants"],
+    ["occupants", "Name(s) of occupant(s)", "full"], ["altAddr", "Alternative accommodation address", "full"], ["vehicles", "Permanent vehicles"], ["commission", "Sales commission %"], ["special", "Special conditions (one line)", "full"]]],
+  ["Signature page", [["agencySigner", "Signing for Anchor & Key"], ["agencyCap", "Capacity"], ["t2cap", "Tenant 2 capacity"], ["signedAt", "Signed at (town)"]]]
+];
+const LS_MONEY = ["rent", "deposit", "parkingFee", "storeFee", "adminFee", "creditFee", "inFee", "outFee"];
+const LS_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const lsNice = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) return s || ""; const [y, m, d] = s.split("-").map(Number); return d + " " + LS_MONTHS[m - 1] + " " + y; };
+const lsMoney = v => { const n = parseFloat(String(v || "").replace(/[^\d.]/g, "")); if (isNaN(n)) return ""; const [i, dp] = n.toFixed(2).split("."); return i.replace(/\B(?=(\d{3})+(?!\d))/g, " ") + "." + dp; };
+const lsEl = k => $("#ls-" + k);
+function buildLease() {
+  $("#tab-lease").innerHTML = '<div class="panel"><h2>New lease</h2><p class="item-sub" style="margin:0 0 10px">Open an application and tap <b>Make lease</b>, or paste a WhatsApp application below. Then add the landlord and money details and create your Anchor &amp; Key lease as a Word document.</p>' +
+    '<label for="ls-paste">Paste an application (optional)</label><textarea id="ls-paste" placeholder="RENTAL APPLICATION…"></textarea><div class="row" style="display:flex;gap:8px;margin-top:8px"><button class="btn sm" data-act="lsparse">Fill in from pasted text</button></div></div>' +
+    LS_SECTIONS.map(([title, fields]) => '<div class="panel"><h2>' + esc(title) + '</h2><div class="form">' + fields.map(([k, l, t]) => {
+      const inp = Array.isArray(t) ? '<select id="ls-' + k + '">' + t.map(o => "<option>" + o + "</option>").join("") + "</select>" : '<input id="ls-' + k + '" type="' + (t === "date" ? "date" : "text") + '"' + (LS_MONEY.includes(k) ? ' inputmode="decimal"' : "") + ">";
+      return '<div class="' + (t === "full" ? "full" : "") + '"><label for="ls-' + k + '">' + esc(l) + "</label>" + inp + "</div>"; }).join("") + "</div></div>").join("") +
+    '<div class="panel"><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn gold" data-act="lsmake">Create lease (Word)</button><button class="btn ghost" data-act="lsclear">Clear</button></div><div class="err" id="ls-err" role="alert"></div></div>';
+  lsEl("agencyCap").value = "Property practitioner";
+  lsEl("startD").addEventListener("change", () => { const s = lsEl("startD").value; if (!s) return; const [y, m, d] = s.split("-").map(Number); const e = new Date(Date.UTC(y + 1, m - 1, d)); e.setUTCDate(e.getUTCDate() - 1); lsEl("endD").value = e.toISOString().slice(0, 10); lsEl("keyReturn").value = lsNice(lsEl("endD").value) + ", 12:00"; });
+  lsEl("endD").addEventListener("change", () => { if (lsEl("endD").value) lsEl("keyReturn").value = lsNice(lsEl("endD").value) + ", 12:00"; });
+}
+function lsSet(k, v) { if (v != null && String(v).trim()) { lsEl(k).value = String(v).trim(); if (k === "startD") lsEl("startD").dispatchEvent(new Event("change")); return 1; } return 0; }
+function lsAfterFill() {
+  const names = [lsEl("t1name").value, lsEl("t2name").value].filter(Boolean); if (names.length && !lsEl("occupants").value) lsEl("occupants").value = names.join(", ");
+  if (lsEl("t2name").value && !lsEl("t2cap").value) lsEl("t2cap").value = "Co-tenant";
+  const sur = (lsEl("t1name").value.trim().split(/\s+/).pop() || "").toUpperCase(); if (sur && !lsEl("reference").value) lsEl("reference").value = sur;
+}
+function secField(a, title, label) {
+  const secs = a && a.data && Array.isArray(a.data.sections) ? a.data.sections : [];
+  const s = secs.find(x => x.title === title); const it = s && (s.items || []).find(i => i[0] === label); return it ? it[1] : "";
+}
+function leaseFromApp(id) {
+  const a = D.applications.find(x => x.id === id); if (!a) return;
+  leaseClear();
+  lsSet("street", a.property || appField(a, "Property address"));
+  lsSet("rent", secField(a, "Property", "Monthly rental"));
+  const mv = secField(a, "Property", "Preferred move-in date"); if (/^\d{4}-\d{2}-\d{2}$/.test(mv)) lsSet("startD", mv);
+  lsSet("t1name", a.applicant_name || secField(a, "Applicant", "Full name"));
+  lsSet("t1id", secField(a, "Applicant", "ID or passport"));
+  lsSet("t2name", secField(a, "Second applicant", "Full name"));
+  lsSet("t2id", secField(a, "Second applicant", "ID or passport"));
+  const ad = parseInt(secField(a, "Household", "Adults")) || 0, kd = parseInt(secField(a, "Household", "Children")) || 0; if (ad || kd) lsSet("maxOcc", ad + kd);
+  const pets = secField(a, "Household", "Pets"); if (pets && !/^no\b/i.test(pets)) { lsEl("pets").value = "Yes"; lsSet("petsNo", pets.replace(/^yes\s*\(?|\)$/gi, "")); }
+  lsSet("vehicles", [secField(a, "Household", "Vehicle 1"), secField(a, "Household", "Vehicle 2")].filter(Boolean).join("; "));
+  lsAfterFill(); closeModal(); show("lease"); toast("Tenant details filled in. Add the landlord and costs.", "good");
+}
+function leaseParse() {
+  let sec = "", got = 0, adults = 0, kids = 0;
+  ($("#ls-paste").value || "").split(/\r?\n/).forEach(raw => {
+    const line = raw.trim(); if (!line) return;
+    if (/^[A-Z][A-Z &]+$/.test(line)) { sec = line; return; }
+    const i = line.indexOf(":"); if (i < 0) return;
+    const k = line.slice(0, i).trim().toLowerCase(), v = line.slice(i + 1).trim(), second = sec.indexOf("SECOND") === 0;
+    if (k === "property" || k === "property address") got += lsSet("street", v);
+    else if (k === "monthly rent" || k === "monthly rental") got += lsSet("rent", v);
+    else if ((k === "move-in date" || k === "preferred move-in date") && /^\d{4}-\d{2}-\d{2}$/.test(v)) got += lsSet("startD", v);
+    else if (k === "name" || k === "full name") got += lsSet(second ? "t2name" : "t1name", v);
+    else if (/^(sa id|passport|id or passport|id\/passport)$/.test(k)) got += lsSet(second ? "t2id" : "t1id", v);
+    else if (k === "adults") adults = parseInt(v) || 0;
+    else if (k === "children") kids = parseInt(v) || 0;
+    else if (k === "pets") { if (!v || /^(none|no)\b/i.test(v)) lsEl("pets").value = "No"; else { lsEl("pets").value = "Yes"; got += lsSet("petsNo", v.replace(/^yes\s*\(?|\)$/gi, "")); } }
+  });
+  if (adults || kids) lsEl("maxOcc").value = adults + kids;
+  lsAfterFill();
+  toast(got ? "Filled " + got + " details. Check them and add the rest." : "Nothing recognised. Paste the whole application message.", got ? "good" : "bad");
+}
+function leaseClear() { LS_SECTIONS.forEach(([, f]) => f.forEach(([k, , t]) => { lsEl(k).value = Array.isArray(t) ? t[0] : ""; })); lsEl("agencyCap").value = "Property practitioner"; const p = $("#ls-paste"); if (p) p.value = ""; $("#ls-err").textContent = ""; }
+function loadJSZip() {
+  if (window.JSZip) return Promise.resolve(window.JSZip);
+  return new Promise((ok, no) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"; s.onload = () => ok(window.JSZip); s.onerror = () => no(new Error("The Word tool didn’t load. Check your internet and try again.")); document.head.appendChild(s); });
+}
+async function makeLease() {
+  const err = $("#ls-err"); err.textContent = "";
+  const need = [["landlord", "landlord name"], ["t1name", "tenant 1 name"], ["t1id", "tenant 1 ID"], ["street", "street"], ["rent", "monthly rental"], ["startD", "start date"]].filter(x => !lsEl(x[0]).value.trim());
+  if (need.length) { err.textContent = "Still needed: " + need.map(x => x[1]).join(", ") + "."; lsEl(need[0][0]).focus(); return; }
+  const d = {}; LS_SECTIONS.forEach(([, f]) => f.forEach(([k]) => { d[k] = lsEl(k).value.trim(); }));
+  LS_MONEY.forEach(k => { d[k] = lsMoney(d[k]); }); d.start = lsNice(d.startD); d.end = lsNice(d.endD);
+  if (d.parking !== "Yes") d.parkingNo = ""; if (d.store !== "Yes") d.storeNo = ""; if (d.pets !== "Yes") d.petsNo = "";
+  try {
+    const JSZip = await loadJSZip();
+    const r = await fetch("lease-template.docx", { cache: "no-store" }); if (!r.ok) throw new Error("lease-template.docx is missing from the portal.");
+    const zip = await JSZip.loadAsync(await r.arrayBuffer());
+    const x = s => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    let xml = await zip.file("word/document.xml").async("string");
+    xml = xml.replace(/\{\{(\w+)\}\}/g, (m, k) => { const v = String(d[LEASE_ALIAS[k] || k] || "").replace(/\s+/g, " ").trim(); return v ? x(v) : (LEASE_DEFAULTS[k] || ""); });
+    zip.file("word/document.xml", xml);
+    const out = await zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", compression: "DEFLATE" });
+    const url = URL.createObjectURL(out), a = document.createElement("a");
+    a.href = url; a.download = ("Lease - " + d.t1name + " - " + (d.unit ? d.unit + " " : "") + d.street).replace(/[^\w\s.,-]/g, "").slice(0, 120) + ".docx";
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+    toast("Lease created. Open it in Word, check it, then save as PDF.", "good");
+  } catch (e) { err.textContent = e.message; }
+}
+
 /* ---------- events ---------- */
 document.addEventListener("click", async ev => {
   const el = ev.target.closest("[data-act]"); if (!el) { if (ev.target.id === "overlay") closeModal(); return; }
@@ -558,6 +665,10 @@ document.addEventListener("click", async ev => {
   else if (act === "viewapp") viewApp(id);
   else if (act === "saveappstatus") patch("applications", id, { status: $("#apst").value });
   else if (act === "copyapp") { const a = D.applications.find(x => x.id === id); try { await navigator.clipboard.writeText(appText(a)); toast("Copied", "good"); } catch (e) { toast("Could not copy", "bad"); } }
+  else if (act === "mklease") leaseFromApp(id);
+  else if (act === "lsparse") leaseParse();
+  else if (act === "lsmake") makeLease();
+  else if (act === "lsclear") leaseClear();
   else if (act === "sendwa") sendApp("WhatsApp");
   else if (act === "sendsms") sendApp("SMS");
   else if (act === "sendmail") sendApp("Email");
